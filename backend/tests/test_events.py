@@ -168,3 +168,60 @@ def test_duplicate_event_code_rejected(client):
 
     assert first.status_code == 201
     assert second.status_code == 409
+
+def test_list_upcoming_events(client):
+    token = create_admin(client)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    event_data = {
+        "event_code": "EVT100",
+        "name": "Python Conference",
+        "venue": "Chennai",
+        "category": "Technology",
+        "event_date": (
+            datetime.now(timezone.utc) + timedelta(days=10)
+        ).isoformat(),
+        "ticket_price": 499.0,
+        "available_seats": 100
+    }
+
+    client.post("/api/events", headers=headers, json=event_data)
+
+    response = client.get("/api/events")
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+    assert response.json()[0]["name"] == "Python Conference"
+
+
+def test_list_events_excludes_past_events(client):
+    token = create_admin(client)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    event_data = {
+        "event_code": "EVT101",
+        "name": "Past Conference",
+        "venue": "Chennai",
+        "category": "Technology",
+        "event_date": (
+            datetime.now(timezone.utc) + timedelta(days=5)
+        ).isoformat(),
+        "ticket_price": 299.0,
+        "available_seats": 50
+    }
+
+    client.post("/api/events", headers=headers, json=event_data)
+
+    db = TestingSessionLocal()
+    event = db.query(Event).filter(
+        Event.event_code == "EVT101"
+    ).first()
+
+    event.event_date = datetime.now(timezone.utc) - timedelta(days=1)
+    db.commit()
+    db.close()
+
+    response = client.get("/api/events")
+
+    assert response.status_code == 200
+    assert len(response.json()) == 0

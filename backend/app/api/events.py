@@ -17,6 +17,7 @@ router = APIRouter(
 )
 
 
+# Create a new event (Admin only)
 @router.post(
     "",
     response_model=EventResponse,
@@ -27,6 +28,7 @@ def create_event(
     db: Session = Depends(get_db),
     admin: User = Depends(get_current_admin)
 ):
+    # Check whether the event code already exists
     existing_event = db.query(Event).filter(
         Event.event_code == event_data.event_code
     ).first()
@@ -37,6 +39,7 @@ def create_event(
             detail="Event code already exists"
         )
 
+    # Ensure the event date is in the future
     event_date = event_data.event_date
 
     if event_date.tzinfo is None:
@@ -48,6 +51,7 @@ def create_event(
             detail="Event date must be in the future"
         )
 
+    # Create and save the event
     new_event = Event(
         event_code=event_data.event_code,
         name=event_data.name,
@@ -63,3 +67,23 @@ def create_event(
     db.refresh(new_event)
 
     return new_event
+
+
+# Get all upcoming events
+@router.get(
+    "",
+    response_model=list[EventResponse]
+)
+def list_upcoming_events(
+    db: Session = Depends(get_db)
+):
+    current_time = datetime.now(timezone.utc)
+
+    events = (
+        db.query(Event)
+        .filter(Event.event_date > current_time)
+        .order_by(Event.event_date.asc())
+        .all()
+    )
+
+    return events
