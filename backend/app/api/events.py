@@ -7,62 +7,67 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.event import Event
 from app.models.user import User
-from app.schemas.event import EventCreate, EventUpdate, EventResponse
+from app.schemas.event import (
+    EventCreate,
+    EventUpdate,
+    EventResponse,
+    SeatAddition
+)
 from app.core.dependencies import get_current_admin
 
 
-router = APIRouter(
-    prefix="/api/events",
-    tags=["Events"]
-)
+router = APIRouter(tags=["Events"])
 
 
-def validate_future_date(event_date: datetime) -> datetime:
-    """Ensure the event date is in the future and timezone-aware."""
+def validate_future_date(event_date: datetime):
+    """Ensure that an event is scheduled in the future."""
     if event_date.tzinfo is None:
         event_date = event_date.replace(tzinfo=timezone.utc)
+    else:
+        event_date = event_date.astimezone(timezone.utc)
 
     if event_date <= datetime.now(timezone.utc):
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
+            status_code=400,
             detail="Event date must be in the future"
         )
 
-    return event_date
+
+def get_utc_datetime(value: datetime) -> datetime:
+    """Convert a datetime value to UTC."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+
+    return value.astimezone(timezone.utc)
 
 
-# Create a new event (Admin only)
+# --------------------------------------------------
+# CREATE EVENT - ADMIN ONLY
+# --------------------------------------------------
+
 @router.post(
-    "",
+    "/api/events",
     response_model=EventResponse,
     status_code=status.HTTP_201_CREATED
 )
 def create_event(
     event_data: EventCreate,
     db: Session = Depends(get_db),
-    admin: User = Depends(get_current_admin)
+    current_admin: User = Depends(get_current_admin)
 ):
+    validate_future_date(event_data.event_date)
+
     existing_event = db.query(Event).filter(
         Event.event_code == event_data.event_code
     ).first()
 
     if existing_event:
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
+            status_code=409,
             detail="Event code already exists"
         )
 
-    event_date = validate_future_date(event_data.event_date)
-
-    new_event = Event(
-        event_code=event_data.event_code,
-        name=event_data.name,
-        venue=event_data.venue,
-        category=event_data.category,
-        event_date=event_date,
-        ticket_price=event_data.ticket_price,
-        available_seats=event_data.available_seats
-    )
+    new_event = Event(**event_data.model_dump())
 
     db.add(new_event)
     db.commit()
@@ -71,9 +76,12 @@ def create_event(
     return new_event
 
 
-# Search upcoming events using optional filters
+# --------------------------------------------------
+# SEARCH EVENTS
+# --------------------------------------------------
+
 @router.get(
-    "/search",
+    "/api/events/search",
     response_model=list[EventResponse]
 )
 def search_events(
@@ -86,27 +94,25 @@ def search_events(
     max_price: float | None = Query(default=None, ge=0),
     db: Session = Depends(get_db)
 ):
-    current_time = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
 
     query = db.query(Event).filter(
-        Event.event_date > current_time
+        Event.event_date > now
     )
 
-    if start_date and end_date and start_date > end_date:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Start date cannot be after end date"
-        )
+    if start_date and end_date:
+        if get_utc_datetime(start_date) > get_utc_datetime(end_date):
+            raise HTTPException(
+                status_code=400,
+                detail="Start date cannot be after end date"
+            )
 
-    if (
-        min_price is not None
-        and max_price is not None
-        and min_price > max_price
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Minimum price cannot exceed maximum price"
-        )
+    if min_price is not None and max_price is not None:
+        if min_price > max_price:
+            raise HTTPException(
+                status_code=400,
+                detail="Minimum price cannot exceed maximum price"
+            )
 
     if name:
         query = query.filter(Event.name.ilike(f"%{name}%"))
@@ -132,34 +138,40 @@ def search_events(
     return query.order_by(Event.event_date.asc()).all()
 
 
-# Get all upcoming events
+# --------------------------------------------------
+# LIST UPCOMING EVENTS
+# --------------------------------------------------
+
 @router.get(
-    "",
+    "/api/events",
     response_model=list[EventResponse]
 )
 def list_upcoming_events(
     db: Session = Depends(get_db)
 ):
-    current_time = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
 
     return (
         db.query(Event)
-        .filter(Event.event_date > current_time)
+        .filter(Event.event_date > now)
         .order_by(Event.event_date.asc())
         .all()
     )
 
 
-# Update an event (Admin only)
+# --------------------------------------------------
+# UPDATE EVENT - ADMIN ONLY
+# --------------------------------------------------
+
 @router.put(
-    "/{event_id}",
+    "/api/events/{event_id}",
     response_model=EventResponse
 )
 def update_event(
     event_id: int,
     event_data: EventUpdate,
     db: Session = Depends(get_db),
-    admin: User = Depends(get_current_admin)
+    current_admin: User = Depends(get_current_admin)
 ):
     event = db.query(Event).filter(
         Event.id == event_id
@@ -167,30 +179,25 @@ def update_event(
 
     if event is None:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
+            status_code=404,
             detail="Event not found"
         )
 
-    duplicate_event = db.query(Event).filter(
+    validate_future_date(event_data.event_date)
+
+    existing_event = db.query(Event).filter(
         Event.event_code == event_data.event_code,
         Event.id != event_id
     ).first()
 
-    if duplicate_event:
+    if existing_event:
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
+            status_code=409,
             detail="Event code already exists"
         )
 
-    event_date = validate_future_date(event_data.event_date)
-
-    event.event_code = event_data.event_code
-    event.name = event_data.name
-    event.venue = event_data.venue
-    event.category = event_data.category
-    event.event_date = event_date
-    event.ticket_price = event_data.ticket_price
-    event.available_seats = event_data.available_seats
+    for field, value in event_data.model_dump().items():
+        setattr(event, field, value)
 
     db.commit()
     db.refresh(event)
@@ -198,15 +205,18 @@ def update_event(
     return event
 
 
-# Delete an event (Admin only)
+# --------------------------------------------------
+# DELETE EVENT - ADMIN ONLY
+# --------------------------------------------------
+
 @router.delete(
-    "/{event_id}",
+    "/api/events/{event_id}",
     status_code=status.HTTP_204_NO_CONTENT
 )
 def delete_event(
     event_id: int,
     db: Session = Depends(get_db),
-    admin: User = Depends(get_current_admin)
+    current_admin: User = Depends(get_current_admin)
 ):
     event = db.query(Event).filter(
         Event.id == event_id
@@ -214,7 +224,7 @@ def delete_event(
 
     if event is None:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
+            status_code=404,
             detail="Event not found"
         )
 
@@ -222,3 +232,35 @@ def delete_event(
     db.commit()
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --------------------------------------------------
+# ADD SEATS - ADMIN ONLY
+# --------------------------------------------------
+
+@router.post(
+    "/api/events/{event_id}/add-seats",
+    response_model=EventResponse
+)
+def add_event_seats(
+    event_id: int,
+    seat_data: SeatAddition,
+    db: Session = Depends(get_db),
+    current_admin: User = Depends(get_current_admin)
+):
+    event = db.query(Event).filter(
+        Event.id == event_id
+    ).first()
+
+    if event is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Event not found"
+        )
+
+    event.available_seats += seat_data.seats
+
+    db.commit()
+    db.refresh(event)
+
+    return event

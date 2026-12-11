@@ -23,6 +23,10 @@ class EventUpdate(BaseModel):
     available_seats: int = Field(ge=0)
 
 
+class SeatAddition(BaseModel):
+    seats: int = Field(ge=1)
+
+
 class EventResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

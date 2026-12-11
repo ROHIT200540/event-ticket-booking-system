@@ -282,3 +282,78 @@ def test_booking_cannot_be_cancelled_twice(client):
 
     assert first_cancel.status_code == 200
     assert second_cancel.status_code == 400
+
+def test_cannot_book_past_event(client):
+    event_id = create_event(client)
+    user_token = create_user(
+        client, "Customer", "customer@example.com"
+    )
+
+    db = TestingSessionLocal()
+    event = db.query(Event).filter(Event.id == event_id).first()
+    event.event_date = datetime.now(timezone.utc) - timedelta(days=1)
+    db.commit()
+    db.close()
+
+    response = client.post(
+        f"/api/events/{event_id}/book",
+        headers={"Authorization": f"Bearer {user_token}"},
+        json={"tickets": 1}
+    )
+
+    assert response.status_code == 400
+
+
+def test_cannot_cancel_booking_after_event_starts(client):
+    event_id = create_event(client)
+    user_token = create_user(
+        client, "Customer", "customer@example.com"
+    )
+
+    headers = {"Authorization": f"Bearer {user_token}"}
+
+    booking = client.post(
+        f"/api/events/{event_id}/book",
+        headers=headers,
+        json={"tickets": 2}
+    )
+
+    booking_id = booking.json()["id"]
+
+    db = TestingSessionLocal()
+    event = db.query(Event).filter(Event.id == event_id).first()
+    event.event_date = datetime.now(timezone.utc) - timedelta(minutes=1)
+    db.commit()
+    db.close()
+
+    response = client.post(
+        f"/api/bookings/{booking_id}/cancel",
+        headers=headers
+    )
+
+    assert response.status_code == 400
+
+
+def test_booking_nonexistent_event(client):
+    user_token = create_user(
+        client, "Customer", "customer@example.com"
+    )
+
+    response = client.post(
+        "/api/events/9999/book",
+        headers={"Authorization": f"Bearer {user_token}"},
+        json={"tickets": 1}
+    )
+
+    assert response.status_code == 404
+
+
+def test_unauthenticated_user_cannot_book(client):
+    event_id = create_event(client)
+
+    response = client.post(
+        f"/api/events/{event_id}/book",
+        json={"tickets": 1}
+    )
+
+    assert response.status_code == 401

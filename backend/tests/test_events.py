@@ -595,3 +595,107 @@ def test_delete_nonexistent_event(client):
     )
 
     assert response.status_code == 404
+
+def test_admin_can_add_seats(client):
+    token = create_admin(client)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    event_data = {
+        "event_code": "SEATS001",
+        "name": "Technology Conference",
+        "venue": "Chennai",
+        "category": "Technology",
+        "event_date": (
+            datetime.now(timezone.utc) + timedelta(days=20)
+        ).isoformat(),
+        "ticket_price": 299.0,
+        "available_seats": 50
+    }
+
+    created = client.post(
+        "/api/events", headers=headers, json=event_data
+    )
+    event_id = created.json()["id"]
+
+    response = client.post(
+        f"/api/events/{event_id}/add-seats",
+        headers=headers,
+        json={"seats": 25}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["available_seats"] == 75
+
+
+def test_normal_user_cannot_add_seats(client):
+    admin_token = create_admin(client)
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+
+    event_data = {
+        "event_code": "SEATS002",
+        "name": "Music Festival",
+        "venue": "Chennai",
+        "category": "Music",
+        "event_date": (
+            datetime.now(timezone.utc) + timedelta(days=20)
+        ).isoformat(),
+        "ticket_price": 299.0,
+        "available_seats": 50
+    }
+
+    created = client.post(
+        "/api/events", headers=admin_headers, json=event_data
+    )
+    event_id = created.json()["id"]
+
+    client.post("/api/auth/register", json={
+        "name": "Customer",
+        "email": "customer@example.com",
+        "password": "StrongPass123"
+    })
+
+    login = client.post("/api/auth/login", data={
+        "username": "customer@example.com",
+        "password": "StrongPass123"
+    })
+
+    user_headers = {
+        "Authorization": f"Bearer {login.json()['access_token']}"
+    }
+
+    response = client.post(
+        f"/api/events/{event_id}/add-seats",
+        headers=user_headers,
+        json={"seats": 10}
+    )
+
+    assert response.status_code == 403
+
+
+def test_add_seats_rejects_zero(client):
+    token = create_admin(client)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    event_data = {
+        "event_code": "SEATS003",
+        "name": "Developer Meetup",
+        "venue": "Chennai",
+        "category": "Technology",
+        "event_date": (
+            datetime.now(timezone.utc) + timedelta(days=20)
+        ).isoformat(),
+        "ticket_price": 299.0,
+        "available_seats": 50
+    }
+
+    created = client.post(
+        "/api/events", headers=headers, json=event_data
+    )
+
+    response = client.post(
+        f"/api/events/{created.json()['id']}/add-seats",
+        headers=headers,
+        json={"seats": 0}
+    )
+
+    assert response.status_code == 422
