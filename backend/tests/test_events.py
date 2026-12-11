@@ -349,3 +349,249 @@ def test_search_events_by_date_range(client):
     assert response.status_code == 200
     assert len(response.json()) == 1
     assert response.json()[0]["name"] == "Future Conference"
+
+def test_admin_can_update_event(client):
+    token = create_admin(client)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    event_data = {
+        "event_code": "UPDATE001",
+        "name": "Original Event",
+        "venue": "Chennai",
+        "category": "Technology",
+        "event_date": (
+            datetime.now(timezone.utc) + timedelta(days=20)
+        ).isoformat(),
+        "ticket_price": 299.0,
+        "available_seats": 50
+    }
+
+    created = client.post(
+        "/api/events", headers=headers, json=event_data
+    )
+    event_id = created.json()["id"]
+
+    updated_data = {
+        "event_code": "UPDATE001",
+        "name": "Updated Event",
+        "venue": "Bangalore",
+        "category": "Technology",
+        "event_date": (
+            datetime.now(timezone.utc) + timedelta(days=30)
+        ).isoformat(),
+        "ticket_price": 499.0,
+        "available_seats": 100
+    }
+
+    response = client.put(
+        f"/api/events/{event_id}",
+        headers=headers,
+        json=updated_data
+    )
+
+    assert response.status_code == 200
+    assert response.json()["name"] == "Updated Event"
+    assert response.json()["ticket_price"] == 499.0
+
+
+def test_normal_user_cannot_update_event(client):
+    admin_token = create_admin(client)
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+
+    event_data = {
+        "event_code": "UPDATE002",
+        "name": "Protected Event",
+        "venue": "Chennai",
+        "category": "Technology",
+        "event_date": (
+            datetime.now(timezone.utc) + timedelta(days=20)
+        ).isoformat(),
+        "ticket_price": 299.0,
+        "available_seats": 50
+    }
+
+    created = client.post(
+        "/api/events", headers=admin_headers, json=event_data
+    )
+    event_id = created.json()["id"]
+
+    client.post("/api/auth/register", json={
+        "name": "Customer",
+        "email": "customer@example.com",
+        "password": "StrongPass123"
+    })
+
+    login = client.post("/api/auth/login", data={
+        "username": "customer@example.com",
+        "password": "StrongPass123"
+    })
+
+    user_headers = {
+        "Authorization": f"Bearer {login.json()['access_token']}"
+    }
+
+    response = client.put(
+        f"/api/events/{event_id}",
+        headers=user_headers,
+        json=event_data
+    )
+
+    assert response.status_code == 403
+
+
+def test_update_rejects_duplicate_event_code(client):
+    token = create_admin(client)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    first_event = {
+        "event_code": "UPDATE003",
+        "name": "First Event",
+        "venue": "Chennai",
+        "category": "Technology",
+        "event_date": (
+            datetime.now(timezone.utc) + timedelta(days=20)
+        ).isoformat(),
+        "ticket_price": 299.0,
+        "available_seats": 50
+    }
+
+    second_event = {
+        **first_event,
+        "event_code": "UPDATE004",
+        "name": "Second Event"
+    }
+
+    first = client.post(
+        "/api/events", headers=headers, json=first_event
+    )
+
+    client.post(
+        "/api/events", headers=headers, json=second_event
+    )
+
+    update_data = {
+        **first_event,
+        "event_code": "UPDATE004",
+        "name": "Changed Event"
+    }
+
+    response = client.put(
+        f"/api/events/{first.json()['id']}",
+        headers=headers,
+        json=update_data
+    )
+
+    assert response.status_code == 409
+
+
+def test_update_nonexistent_event(client):
+    token = create_admin(client)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    update_data = {
+        "event_code": "MISSING001",
+        "name": "Missing Event",
+        "venue": "Chennai",
+        "category": "Technology",
+        "event_date": (
+            datetime.now(timezone.utc) + timedelta(days=20)
+        ).isoformat(),
+        "ticket_price": 299.0,
+        "available_seats": 50
+    }
+
+    response = client.put(
+        "/api/events/9999",
+        headers=headers,
+        json=update_data
+    )
+
+    assert response.status_code == 404
+
+
+def test_admin_can_delete_event(client):
+    token = create_admin(client)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    event_data = {
+        "event_code": "DELETE001",
+        "name": "Event To Delete",
+        "venue": "Chennai",
+        "category": "Technology",
+        "event_date": (
+            datetime.now(timezone.utc) + timedelta(days=20)
+        ).isoformat(),
+        "ticket_price": 299.0,
+        "available_seats": 50
+    }
+
+    created = client.post(
+        "/api/events", headers=headers, json=event_data
+    )
+    event_id = created.json()["id"]
+
+    response = client.delete(
+        f"/api/events/{event_id}",
+        headers=headers
+    )
+
+    assert response.status_code == 204
+
+    check = client.get("/api/events")
+    assert len(check.json()) == 0
+
+
+def test_normal_user_cannot_delete_event(client):
+    admin_token = create_admin(client)
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+
+    event_data = {
+        "event_code": "DELETE002",
+        "name": "Protected Event",
+        "venue": "Chennai",
+        "category": "Technology",
+        "event_date": (
+            datetime.now(timezone.utc) + timedelta(days=20)
+        ).isoformat(),
+        "ticket_price": 299.0,
+        "available_seats": 50
+    }
+
+    created = client.post(
+        "/api/events", headers=admin_headers, json=event_data
+    )
+    event_id = created.json()["id"]
+
+    client.post("/api/auth/register", json={
+        "name": "Customer",
+        "email": "customer@example.com",
+        "password": "StrongPass123"
+    })
+
+    login = client.post("/api/auth/login", data={
+        "username": "customer@example.com",
+        "password": "StrongPass123"
+    })
+
+    user_headers = {
+        "Authorization": f"Bearer {login.json()['access_token']}"
+    }
+
+    response = client.delete(
+        f"/api/events/{event_id}",
+        headers=user_headers
+    )
+
+    assert response.status_code == 403
+
+
+def test_delete_nonexistent_event(client):
+    token = create_admin(client)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = client.delete(
+        "/api/events/9999",
+        headers=headers
+    )
+
+    assert response.status_code == 404
