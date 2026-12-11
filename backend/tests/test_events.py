@@ -1,0 +1,170 @@
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.main import app
+from app.database import Base, get_db
+from app.models.user import User
+from app.models.event import Event
+
+TEST_DATABASE_URL = "sqlite://"
+
+test_engine = create_engine(
+    TEST_DATABASE_URL,
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool
+)
+
+TestingSessionLocal = sessionmaker(
+    autocommit=False,
+    autoflush=False,
+    bind=test_engine
+)
+
+
+@pytest.fixture
+def client():
+    Base.metadata.create_all(bind=test_engine)
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+
+    with TestClient(app) as test_client:
+        yield test_client
+
+    app.dependency_overrides.clear()
+    Base.metadata.drop_all(bind=test_engine)
+
+
+def create_admin(client):
+    client.post(
+        "/api/auth/register",
+        json={
+            "name": "Admin",
+            "email": "admin@example.com",
+            "password": "StrongPass123"
+        }
+    )
+
+    db = TestingSessionLocal()
+    admin = db.query(User).filter(
+        User.email == "admin@example.com"
+    ).first()
+    admin.is_admin = True
+    db.commit()
+    db.close()
+
+    response = client.post(
+        "/api/auth/login",
+        data={
+            "username": "admin@example.com",
+            "password": "StrongPass123"
+        }
+    )
+
+    return response.json()["access_token"]
+
+
+def test_admin_can_create_event(client):
+    token = create_admin(client)
+
+    response = client.post(
+        "/api/events",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "event_code": "EVT001",
+            "name": "Python Conference",
+            "venue": "Chennai Trade Centre",
+            "category": "Technology",
+            "event_date": (
+                datetime.now(timezone.utc) + timedelta(days=30)
+            ).isoformat(),
+            "ticket_price": 499.0,
+            "available_seats": 100
+        }
+    )
+
+    assert response.status_code == 201
+    assert response.json()["event_code"] == "EVT001"
+
+
+def test_normal_user_cannot_create_event(client):
+    client.post(
+        "/api/auth/register",
+        json={
+            "name": "Customer",
+            "email": "customer@example.com",
+            "password": "StrongPass123"
+        }
+    )
+
+    login = client.post(
+        "/api/auth/login",
+        data={
+            "username": "customer@example.com",
+            "password": "StrongPass123"
+        }
+    )
+
+    token = login.json()["access_token"]
+
+    response = client.post(
+        "/api/events",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "event_code": "EVT002",
+            "name": "Music Festival",
+            "venue": "Chennai",
+            "category": "Music",
+            "event_date": (
+                datetime.now(timezone.utc) + timedelta(days=20)
+            ).isoformat(),
+            "ticket_price": 299.0,
+            "available_seats": 50
+        }
+    )
+
+    assert response.status_code == 403
+
+
+def test_duplicate_event_code_rejected(client):
+    token = create_admin(client)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    event_data = {
+        "event_code": "EVT003",
+        "name": "Tech Meetup",
+        "venue": "Chennai",
+        "category": "Technology",
+        "event_date": (
+            datetime.now(timezone.utc) + timedelta(days=15)
+        ).isoformat(),
+        "ticket_price": 199.0,
+        "available_seats": 40
+    }
+
+    first = client.post(
+        "/api/events",
+        headers=headers,
+        json=event_data
+    )
+
+    second = client.post(
+        "/api/events",
+        headers=headers,
+        json=event_data
+    )
+
+    assert first.status_code == 201
+    assert second.status_code == 409
