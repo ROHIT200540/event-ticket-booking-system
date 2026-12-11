@@ -3,9 +3,11 @@ from pwdlib import PasswordHash
 from jose import jwt
 from datetime import datetime, timedelta, timezone
 
-SECRET_KEY = "development-secret-key-change-before-submission"
-ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 30
+from app.core.config import (
+    SECRET_KEY,
+    ALGORITHM,
+    ACCESS_TOKEN_EXPIRE_MINUTES
+)
 
 password_hash = PasswordHash.recommended()
 
@@ -27,4 +29,8 @@ def create_access_token(data: dict) -> str:
 
     to_encode.update({"exp": expire})
 
-    return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+    return jwt.encode(
+        to_encode,
+        SECRET_KEY,
+        algorithm=ALGORITHM
+    )
