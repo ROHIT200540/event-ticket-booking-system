@@ -225,3 +225,127 @@ def test_list_events_excludes_past_events(client):
 
     assert response.status_code == 200
     assert len(response.json()) == 0
+
+def test_search_events_by_name(client):
+    token = create_admin(client)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    event_data = {
+        "event_code": "SEARCH001",
+        "name": "Python Developer Conference",
+        "venue": "Chennai",
+        "category": "Technology",
+        "event_date": (
+            datetime.now(timezone.utc) + timedelta(days=10)
+        ).isoformat(),
+        "ticket_price": 499.0,
+        "available_seats": 100
+    }
+
+    client.post("/api/events", headers=headers, json=event_data)
+
+    response = client.get(
+        "/api/events/search",
+        params={"name": "Python"}
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+    assert response.json()[0]["event_code"] == "SEARCH001"
+
+
+def test_search_events_by_venue_and_category(client):
+    token = create_admin(client)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    event_data = {
+        "event_code": "SEARCH002",
+        "name": "Music Night",
+        "venue": "Chennai Trade Centre",
+        "category": "Music",
+        "event_date": (
+            datetime.now(timezone.utc) + timedelta(days=12)
+        ).isoformat(),
+        "ticket_price": 299.0,
+        "available_seats": 50
+    }
+
+    client.post("/api/events", headers=headers, json=event_data)
+
+    response = client.get(
+        "/api/events/search",
+        params={
+            "venue": "Chennai",
+            "category": "Music"
+        }
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+    assert response.json()[0]["name"] == "Music Night"
+
+
+def test_search_events_by_price_range(client):
+    token = create_admin(client)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    event_data = {
+        "event_code": "SEARCH003",
+        "name": "Affordable Tech Meetup",
+        "venue": "Chennai",
+        "category": "Technology",
+        "event_date": (
+            datetime.now(timezone.utc) + timedelta(days=15)
+        ).isoformat(),
+        "ticket_price": 299.0,
+        "available_seats": 40
+    }
+
+    client.post("/api/events", headers=headers, json=event_data)
+
+    response = client.get(
+        "/api/events/search",
+        params={
+            "min_price": 200,
+            "max_price": 400
+        }
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+    assert response.json()[0]["ticket_price"] == 299.0
+
+
+def test_search_events_by_date_range(client):
+    token = create_admin(client)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    event_date = datetime.now(timezone.utc) + timedelta(days=20)
+
+    event_data = {
+        "event_code": "SEARCH004",
+        "name": "Future Conference",
+        "venue": "Chennai",
+        "category": "Technology",
+        "event_date": event_date.isoformat(),
+        "ticket_price": 399.0,
+        "available_seats": 60
+    }
+
+    client.post("/api/events", headers=headers, json=event_data)
+
+    response = client.get(
+        "/api/events/search",
+        params={
+            "start_date": (
+                datetime.now(timezone.utc) + timedelta(days=10)
+            ).isoformat(),
+            "end_date": (
+                datetime.now(timezone.utc) + timedelta(days=30)
+            ).isoformat()
+        }
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+    assert response.json()[0]["name"] == "Future Conference"

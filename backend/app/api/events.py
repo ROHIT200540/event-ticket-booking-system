@@ -1,7 +1,7 @@
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -28,7 +28,6 @@ def create_event(
     db: Session = Depends(get_db),
     admin: User = Depends(get_current_admin)
 ):
-    # Check whether the event code already exists
     existing_event = db.query(Event).filter(
         Event.event_code == event_data.event_code
     ).first()
@@ -39,7 +38,6 @@ def create_event(
             detail="Event code already exists"
         )
 
-    # Ensure the event date is in the future
     event_date = event_data.event_date
 
     if event_date.tzinfo is None:
@@ -51,7 +49,6 @@ def create_event(
             detail="Event date must be in the future"
         )
 
-    # Create and save the event
     new_event = Event(
         event_code=event_data.event_code,
         name=event_data.name,
@@ -67,6 +64,76 @@ def create_event(
     db.refresh(new_event)
 
     return new_event
+
+
+# Search upcoming events using optional filters
+@router.get(
+    "/search",
+    response_model=list[EventResponse]
+)
+def search_events(
+    name: str | None = None,
+    venue: str | None = None,
+    category: str | None = None,
+    start_date: datetime | None = None,
+    end_date: datetime | None = None,
+    min_price: float | None = Query(default=None, ge=0),
+    max_price: float | None = Query(default=None, ge=0),
+    db: Session = Depends(get_db)
+):
+    current_time = datetime.now(timezone.utc)
+
+    query = db.query(Event).filter(
+        Event.event_date > current_time
+    )
+
+    # Validate date range
+    if start_date and end_date and start_date > end_date:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Start date cannot be after end date"
+        )
+
+    # Validate price range
+    if (
+        min_price is not None
+        and max_price is not None
+        and min_price > max_price
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Minimum price cannot exceed maximum price"
+        )
+
+    # Filter by event name
+    if name:
+        query = query.filter(Event.name.ilike(f"%{name}%"))
+
+    # Filter by venue
+    if venue:
+        query = query.filter(Event.venue.ilike(f"%{venue}%"))
+
+    # Filter by category
+    if category:
+        query = query.filter(Event.category.ilike(f"%{category}%"))
+
+    # Filter by starting date
+    if start_date:
+        query = query.filter(Event.event_date >= start_date)
+
+    # Filter by ending date
+    if end_date:
+        query = query.filter(Event.event_date <= end_date)
+
+    # Filter by minimum ticket price
+    if min_price is not None:
+        query = query.filter(Event.ticket_price >= min_price)
+
+    # Filter by maximum ticket price
+    if max_price is not None:
+        query = query.filter(Event.ticket_price <= max_price)
+
+    return query.order_by(Event.event_date.asc()).all()
 
 
 # Get all upcoming events
