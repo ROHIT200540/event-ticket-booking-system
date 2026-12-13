@@ -1,3 +1,4 @@
+
 from pydantic import BaseModel, EmailStr, Field, ConfigDict
 
 
@@ -13,6 +14,15 @@ class UserResponse(BaseModel):
     id: int
     name: str
     email: EmailStr
+
+
+class UserProfile(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    email: EmailStr
+    is_admin: bool
 
 
 class TokenResponse(BaseModel):
